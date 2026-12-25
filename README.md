@@ -8,13 +8,48 @@ EtherLink is a native macOS app and an experimental user-space Ethernet driver f
 
 You get a menu bar connection indicator, a desktop dashboard, live traffic rates, DHCP and gateway diagnostics, and driver controls. The app currently uses **Simplified Chinese**. The English instructions below include the corresponding UI labels.
 
+**[Download the latest universal DMG](https://github.com/SivanCola/EtherLink/releases/latest)** · [Install the DMG](#install-the-dmg) · [Build from source](#install-from-source)
+
 ## Check compatibility first
 
 - **Hardware** — one adapter with USB vendor ID `0x0b95` and product ID `0x1790`. Check both values under System Information → USB. Similar model names such as AX88179A/B do not establish compatibility.
-- **System** — macOS 14 or later with a recent Xcode or Command Line Tools installation. The build targets your Mac's architecture for the app and builds a universal driver. The original hardware test used Apple silicon and macOS 27.3.1. Intel, other docks, earlier macOS versions and sleep/wake behavior need independent testing.
+- **System** — macOS 14 or later. One universal DMG contains the app, driver and cleanup helper for both Apple silicon (arm64) and Intel (x86_64). No developer tools are needed for the DMG. The original adapter test used Apple silicon and macOS 27.3.1. Building and launching on Intel does not confirm hardware compatibility with every dock.
 - **Access** — an administrator account for the driver installation and a working fallback such as Wi-Fi. The driver needs exclusive use of the USB interface and the virtual interface names `feth0` and `feth1`.
 
-> **Before installing:** This is a locally built, ad-hoc signed project. Its driver runs as root at boot and can read and transmit Ethernet frames through BPF. Read the [driver notes](docs/Driver.md) and review the [installation script](install.sh) and [service script](Scripts/service.sh) first. Do not disable SIP or Gatekeeper. Keep your vendor installer available for recovery.
+> **Before installing:** This experimental driver runs as root at boot and can read and transmit Ethernet frames through BPF. Read the [driver notes](docs/Driver.md) and [service script](Scripts/service.sh). The release is ad-hoc signed, without an Apple Developer ID or Apple notarization. Keep your vendor installer available for recovery.
+
+## Install the DMG
+
+1. On [GitHub Releases](https://github.com/SivanCola/EtherLink/releases/latest), download the **.dmg** and matching **.dmg.sha256** under Assets. The source archives are for developers. Check the digest before opening the app. The optional commands below include this check.
+2. Use Wi-Fi temporarily, safely eject any disks attached to the dock and unplug the USB adapter or dock. If the ASIX vendor driver is enabled, open **ASIX_USB_Device_App**, select **Deactivate** and restart if prompted. **Upgrading?** Use your previous app to remove its matching driver before replacing the app. Quit the old app and move it to the Trash. Different builds may have different driver hashes.
+3. Open the DMG in Finder. Drag **EtherLink.app** onto **Applications**, eject the disk image and launch EtherLink from Applications. Do not run the installer from the mounted image.
+4. If macOS cannot verify the developer, close that warning. Only if you trust the release, open **System Settings → Privacy & Security**, scroll to **Security**, choose **Open Anyway** for EtherLink and confirm **Open**. The option appears after an attempted launch. If macOS reports malware or damage, or the checksum fails, stop. Do not disable Gatekeeper or SIP. [Apple's instructions](https://support.apple.com/en-us/102445).
+5. In **驱动管理** (Driver management), choose **安装驱动** (Install driver), confirm and authorize the system service. Reconnect the adapter after installation. Check **网络概览** for a valid address and run **网络诊断**. Keep the app for removal.
+
+### Optional Terminal installation without Xcode
+
+The commands below assume both v1.2.0 files are in Downloads. Change the version for other releases. They verify the digest, mount the DMG read-only, check its contents and copy the app to your user Applications folder without overwriting an existing installation. The final approval and driver installation still use steps 4–5 above.
+
+```sh
+/bin/bash <<'INSTALL'
+set -euo pipefail
+cd "$HOME/Downloads"
+image="EtherLink-1.2.0-macOS-universal.dmg"
+shasum -a 256 -c "$image.sha256"
+hdiutil verify "$image"
+dir=$(mktemp -d)
+hdiutil attach -readonly -nobrowse -mountpoint "$dir" "$image"
+trap 'hdiutil detach "$dir" && rmdir "$dir"' EXIT
+codesign --verify --deep --strict --all-architectures "$dir/EtherLink.app"
+target="$HOME/Applications/EtherLink.app"
+[[ ! -e "$target" && ! -L "$target" && ! -e /Applications/EtherLink.app ]] || { echo 'EtherLink already exists'; exit 1; }
+mkdir -p "$HOME/Applications"
+ditto "$dir/EtherLink.app" "$target"
+open "$target"
+INSTALL
+```
+
+These checks detect a damaged download or changes to the bundle. They do not authenticate the publisher. Only use files from the intended repository. If your Mac is managed and the per-app approval is unavailable, contact your administrator.
 
 ## Install from source
 
@@ -57,7 +92,7 @@ To temporarily stop the driver, hold **Option** while clicking the gear in the *
 ## Uninstall or return to ASIX
 
 1. Connect to Wi-Fi, eject external disks and unplug the dock.
-2. If the official ASIX app is available, select **驱动管理 → 卸载并回退到 ASIX** and confirm. For driver-only removal without the vendor app, use the command below from your checkout **before deleting EtherLink.app**.
+2. Select **驱动管理 → 卸载并回退到 ASIX** and confirm. Removal works even without the vendor app. If a verified ASIX app is present, you can open it to reactivate the original driver. For a source installation in `~/Applications`, you can alternatively run the following command from your checkout **before deleting EtherLink.app**.
 
 ```sh
 bash install.sh --remove-driver

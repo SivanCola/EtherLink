@@ -1,0 +1,16 @@
+EtherLink 1.2.0 • macOS 14+ • Apple silicon + Intel
+https://github.com/SivanCola/EtherLink
+
+English
+1. Check for USB ID 0b95:1790. Connect to Wi-Fi, eject external drives, then disconnect the adapter or dock. Deactivate any active ASIX vendor driver and restart if requested.
+2. Drag EtherLink.app to Applications. Eject the disk image. Do not replace an existing build before removing its driver with the original app.
+3. Launch EtherLink from Applications. This experimental build is ad-hoc signed and not notarized by Apple. If macOS blocks it, verify the download and review the per-app approval instructions in the README. Never disable Gatekeeper or SIP.
+4. Under 驱动管理 (Driver management), select 安装驱动 (Install driver) and approve the system prompt. The driver installs as a root system service. No compiler or Terminal is needed.
+5. Reconnect the adapter and check 网络概览 (Overview). Remove the driver from 驱动管理 before deleting the app.
+
+简体中文
+1. 核对 USB ID 为 0b95:1790。连接 Wi-Fi，安全推出外接盘，拔下网卡或扩展坞。如已启用官方 ASIX 驱动，先停用并按提示重启。
+2. 拖动 EtherLink.app 到「应用程序」，推出磁盘映像。升级前先用旧版卸载配套驱动，请勿直接覆盖。
+3. 从「应用程序」打开 EtherLink。本实验版采用临时签名，未获 Apple 公证。如果系统拦截，请先核对下载文件，并参照仓库中文说明单独批准此应用。无需关闭 Gatekeeper 或 SIP。
+4. 选择「驱动管理 → 安装驱动」，确认并授权安装以 root 身份运行的后台服务。无需编译或使用终端。
+5. 插回扩展坞，在「网络概览」检查地址和网关。删除应用前，请先在「驱动管理」卸载驱动。

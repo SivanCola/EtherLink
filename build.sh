@@ -37,7 +37,15 @@ let helperDigest = "$helperhash"
 let scriptDigest = "$(digest "$payload/service.sh")"
 EOF
 (cd "$stage" && swift ../../Scripts/Icon.swift && iconutil -c icns Ethernet.iconset -o "$resources/Ethernet.icns")
-swiftc -swift-version 5 -O -parse-as-library Sources/*.swift "$stage/BuildIdentity.swift" -o "$app/Contents/MacOS/EtherLink"
+for arch in arm64 x86_64; do
+    swiftc -swift-version 5 -O -parse-as-library -target "$arch-apple-macosx14.0" \
+        Sources/*.swift "$stage/BuildIdentity.swift" -o "$stage/EtherLink-$arch"
+done
+lipo -create "$stage/EtherLink-arm64" "$stage/EtherLink-x86_64" -output "$app/Contents/MacOS/EtherLink"
+for executable in "$app/Contents/MacOS/EtherLink" "$payload/edimax_driver" "$payload/remove-service"; do
+    lipo "$executable" -verify_arch arm64
+    lipo "$executable" -verify_arch x86_64
+done
 codesign --force --sign - --timestamp=none --options runtime "$app"
 codesign --verify --deep --strict "$app"
 if [[ -e out/EtherLink.app ]]; then mv out/EtherLink.app "$stage/old.app"; fi

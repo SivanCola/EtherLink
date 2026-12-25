@@ -76,7 +76,10 @@ enum Page { case main, settings, advanced, remove, stop }
         } catch { notify("请在系统登录项中管理") ; SMAppService.openSystemSettingsLoginItems() }
     }
     func perform(_ action:Action, desktop:Bool = false) {
-        guard busy == nil, data.trusted else { return }
+        guard busy == nil, done else { return }
+        if action == .install {
+            guard desktop, !data.installed else { return }
+        } else if !data.trusted { return }
         if action == .stop && page != .stop { return }
         if action == .remove && page != .remove && !desktop { return }
         busy = action
@@ -93,13 +96,23 @@ enum Page { case main, settings, advanced, remove, stop }
                     alert.informativeText = error
                     NSApp.activate(ignoringOtherApps:true)
                     alert.runModal()
+                } else if error == nil && action == .install {
+                    let alert = NSAlert()
+                    alert.messageText = "驱动已安装"
+                    alert.informativeText = "请插回带网线的扩展坞，等待分配 IP 地址，然后打开网络概览。"
+                    alert.addButton(withTitle:"打开网络概览")
+                    alert.runModal()
+                    self.section = .overview
                 } else if error == nil && action == .remove {
                     let alert = NSAlert()
                     alert.messageText = "已移除 Edimax 驱动"
-                    alert.informativeText = "保持扩展坞断开。请在官方应用点 Activate，允许扩展并重启，然后插回扩展坞。"
-                    alert.addButton(withTitle:"打开 ASIX")
-                    alert.runModal()
-                    NSWorkspace.shared.open(URL(fileURLWithPath:"/Applications/ASIX_USB_Device_App.app"))
+                    let canOpen = vendorAvailable()
+                    alert.informativeText = canOpen ? "如需恢复官方驱动，保持扩展坞断开，点击 Activate 并按提示重启。" : "如需恢复官方驱动，请从 ASIX 获取官方安装包，按厂商说明激活并重启。"
+                    if canOpen { alert.addButton(withTitle:"打开 ASIX") }
+                    alert.addButton(withTitle:"完成")
+                    if alert.runModal() == .alertFirstButtonReturn && canOpen {
+                        NSWorkspace.shared.open(URL(fileURLWithPath:vendorApp))
+                    }
                     return
                 } else {
                     self.notify(error ?? (action == .restart ? "已重启，正在检查连接" : "操作完成"))
@@ -198,11 +211,12 @@ struct MenuPanel: View {
         Spacer(minLength:0)
         HStack(spacing:9) {
             Button {
-                model.perform(s.loaded ? .restart : .start)
+                if !s.installed { model.openDesktop?(.driver) }
+                else { model.perform(s.loaded ? .restart : .start) }
             } label: {
-                Label(s.loaded ? "重启驱动" : "启动驱动",systemImage:s.loaded ? "arrow.clockwise" : "play.fill")
+                Label(!s.installed ? "安装驱动…" : s.loaded ? "重启驱动" : "启动驱动",systemImage:!s.installed ? "arrow.down.circle" : s.loaded ? "arrow.clockwise" : "play.fill")
                     .frame(maxWidth:.infinity)
-            }.disabled(!s.trusted || !model.done)
+            }.disabled((s.installed && !s.trusted) || !model.done)
             Button { NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.Network-Settings.extension")!) } label:{
                 Label("网络设置",systemImage:"network").frame(maxWidth:.infinity)
             }
@@ -246,7 +260,7 @@ struct MenuPanel: View {
             Spacer()
             Divider()
             HStack {
-                Text(model.note.isEmpty ? "EtherLink  1.1" : model.note).foregroundStyle(.secondary).font(.caption)
+                Text(model.note.isEmpty ? "EtherLink  \(appVersion)" : model.note).foregroundStyle(.secondary).font(.caption)
                 Spacer()
                 Button("退出工具") { NSApp.terminate(nil) }
             }.padding(.top,7)
@@ -267,7 +281,7 @@ struct MenuPanel: View {
         VStack(alignment:.leading,spacing:13) {
             Label(removing ? "将移除第三方驱动" : "有线连接会立即中断",systemImage:"exclamationmark.triangle.fill")
                 .font(.headline).foregroundStyle(.orange)
-            Text(removing ? "请先连好 Wi-Fi，安全推出外接盘并拔下扩展坞。确认后将移除 Edimax 后台服务、虚拟网口和运行日志，并打开 ASIX 官方应用。" : "请先确认 Wi-Fi 可用。停止后，驱动会在下次开机时自动启动。你也可以随时从主面板重新启动。")
+            Text(removing ? "请先连好 Wi-Fi，安全推出外接盘并拔下扩展坞。确认后将移除 Edimax 后台服务、虚拟网口和运行日志。恢复官方驱动为可选步骤。" : "请先确认 Wi-Fi 可用。停止后，驱动会在下次开机时自动启动。你也可以随时从主面板重新启动。")
                 .fixedSize(horizontal:false,vertical:true)
             Text(removing ? "需要手动激活官方驱动并重启。原来无法获取 IP 的问题可能再次出现。" : "此操作不卸载驱动。")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
@@ -342,7 +356,7 @@ struct MenuPanel: View {
         if CommandLine.arguments.contains("--show") {
             DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { self.present() }
         } else if !loginLaunch {
-            openWindow(.overview)
+            openWindow(FileManager.default.fileExists(atPath:driver) ? .overview : .driver)
         }
     }
     func render(_ s: Snapshot) {
@@ -467,6 +481,11 @@ struct MenuPanel: View {
 
 @main struct Entry {
     @MainActor static func main() {
+        if CommandLine.arguments.contains("--verify-bundle") {
+            guard validPayload(base) else { exit(1) }
+            print("EtherLink \(appVersion) · driver payload verified")
+            return
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate

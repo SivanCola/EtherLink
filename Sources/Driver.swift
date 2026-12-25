@@ -9,6 +9,25 @@ let label = "com.edimax.ax88179.driver"
 let driver = "/Library/PrivilegedHelperTools/edimax_driver"
 let plist = "/Library/LaunchDaemons/\(label).plist"
 let logPath = "/private/var/log/edimax_driver.log"
+let appVersion = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "dev"
+let vendorApp = "/Applications/ASIX_USB_Device_App.app"
+func vendorAvailable() -> Bool {
+    guard FileManager.default.fileExists(atPath: vendorApp) else { return false }
+    let requirement = #"anchor apple generic and identifier "com.asix.products" and certificate leaf[subject.OU] = "5RHFAZ9D4P""#
+    return run("/usr/bin/codesign",["--verify","--deep","--strict","-R="+requirement,vendorApp]).0 == 0
+}
+
+func validPayload(_ root: String) -> Bool {
+    let files = [("service.sh",scriptDigest), ("remove-service",helperDigest),
+                 ("edimax_driver",binaryDigest), (label+".plist",plistDigest)]
+    return files.allSatisfy { digest(root + "/" + $0.0) == $0.1 }
+}
+
+func canInstall(from url: URL) -> Bool {
+    let folder = url.resolvingSymlinksInPath().deletingLastPathComponent().path
+    let userApps = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").resolvingSymlinksInPath().path
+    return folder == "/Applications" || folder == userApps
+}
 
 func run(_ file: String, _ arguments: [String]) -> (Int32, String) {
     let p = Process(), out = Pipe()
@@ -139,18 +158,20 @@ struct Snapshot: Equatable {
 }
 
 enum Action: String, CaseIterable {
+    case install = "安装驱动"
     case start = "启动驱动", stop = "停止驱动", restart = "重启驱动"
     case grant = "授权读取速率", revoke = "撤销日志读取权限", remove = "卸载并回退"
     var prompt: String {
         switch self {
         case .grant: return "允许当前账户只读 Edimax 驱动日志，用于显示实际协商速率。可在菜单中撤销。"
         case .revoke: return "撤销当前账户对 Edimax 驱动日志的读取权限。"
-        case .remove: return "移除 Edimax 驱动、虚拟接口、服务和日志，随后打开官方 ASIX 应用。"
+        case .install: return "安装内置 AX88179 驱动及开机运行的系统服务，创建虚拟以太网接口。"
+        case .remove: return "移除 Edimax 驱动、虚拟接口、服务和日志。"
         default: return "有线网络请求" + rawValue + "，仅操作 Edimax AX88179 后台服务。"
         }
     }
     var command: String {
-        let common = """
+        let preamble = """
         set -eu
         export PATH=/usr/bin:/bin:/usr/sbin:/sbin
         umask 077
@@ -159,6 +180,8 @@ enum Action: String, CaseIterable {
           [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -f %u "$1")" = 0 ] &&
           [ "$(shasum -a 256 "$1" | awk '{print $1}')" = "$2" ] || { echo '驱动文件已变化，操作已取消。' >&2; exit 1; }
         }
+        """ + "\n"
+        let common = preamble + """
         verify \(driver) \(binaryDigest)
         verify \(plist) \(plistDigest)
         job=system/\(label)
@@ -189,29 +212,44 @@ enum Action: String, CaseIterable {
             [ ! -L "$file" ] && [ -f "$file" ] && [ "$(stat -f '%u:%l' "$file")" = '0:1' ] && [ "$(id -u "$account")" = \(getuid()) ] || exit 1
             chmod \(self == .grant ? "+a" : "-a") "user:$account allow read" "$file"
             """
-        case .remove:
-            return common + """
+        case .install, .remove:
+            let operation = self == .install ? "install" : "remove"
+            let prepare = """
+            dir=/Library/PrivilegedHelperTools
+            if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then mkdir -m 755 "$dir"; fi
+            [ -d "$dir" ] && [ ! -L "$dir" ] && [ "$(stat -f %u "$dir")" = 0 ] || exit 1
+            mode=$(stat -f %Lp "$dir")
+            [ "$((0$mode & 022))" = 0 ] || exit 1
+            """ + "\n"
+            return (self == .install ? preamble + prepare : common) + """
             if ioreg -p IOUSB | grep 'AX88179@.* matched, active' >/dev/null; then echo '请先拔下扩展坞。' >&2; exit 1; fi
-            codesign --verify --deep --strict -R='anchor apple generic and identifier "com.asix.products" and certificate leaf[subject.OU] = "5RHFAZ9D4P"' /Applications/ASIX_USB_Device_App.app
             script=$(mktemp /Library/PrivilegedHelperTools/.ax-managed.XXXXXX)
             trap 'unlink "$script"' EXIT
             cp \(shellQuote(base + "/service.sh")) "$script"
             verify "$script" \(scriptDigest)
-            /bin/bash "$script" remove \(shellQuote(base))
+            /bin/bash "$script" \(operation) \(shellQuote(base))
             """
         }
     }
     func execute() -> String? {
-        if self == .remove {
-            if run("/usr/sbin/ioreg",["-p","IOUSB"]).1.contains("AX88179@") { return "请先安全推出外接磁盘，拔下扩展坞后再回退。" }
-            guard digest(base + "/service.sh") == scriptDigest, digest(base + "/remove-service") == helperDigest,
-                  FileManager.default.fileExists(atPath: "/Applications/ASIX_USB_Device_App.app") else { return "缺少官方应用或回退文件校验失败，未卸载。" }
+        if self == .install || self == .remove {
+            if self == .install {
+                guard canInstall(from:Bundle.main.bundleURL) else {return "请先把 EtherLink 拖到「应用程序」，推出磁盘映像后再打开。"}
+                if run("/usr/bin/systemextensionsctl",["list"]).1.components(separatedBy:.newlines).contains(where:{$0.contains("com.asix.dext.usbdevice") && $0.contains("activated enabled")}) {
+                    return "请先拔下网卡，在 ASIX 官方应用点击 Deactivate，按提示重启后再安装。"
+                }
+            }
+            let (rc, tree) = run("/usr/sbin/ioreg",["-p","IOUSB"])
+            guard rc == 0 else { return "无法检查 USB 设备。" }
+            if tree.contains("AX88179@") { return "请先安全推出外接磁盘，拔下扩展坞后再操作。" }
+            guard validPayload(base) else { return "内置驱动文件校验失败，请重新下载完整应用。" }
         }
         let program = "on run argv\n do shell script (item 1 of argv) with administrator privileges with prompt (item 2 of argv)\nend run"
         let (code,out) = run("/usr/bin/osascript",["-e",program,command,prompt])
         if code != 0 { return out.contains("-128") ? "已取消" : String(out.suffix(280)) }
         let s = Snapshot.read()
         switch self {
+        case .install: return s.trusted && s.running ? nil : "安装后校验失败，请检查驱动管理页面。"
         case .grant: return s.readable ? nil : "日志仍不可读"
         case .revoke: return s.readable ? "日志仍可读取，请核查权限" : nil
         case .start, .restart: return s.running ? nil : "服务尚未就绪"

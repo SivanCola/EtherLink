@@ -100,6 +100,7 @@ struct Dashboard:View {
     @ObservedObject var monitor:Monitor
     @State private var confirmRemoval=false
     @State private var confirmRestart=false
+    @State private var confirmInstall=false
     @Environment(\.colorScheme) private var appearance
     private var s:Snapshot {model.data}
     private var accent:Color {s.connected ? .green : (s.running ? .orange : .secondary)}
@@ -149,10 +150,14 @@ struct Dashboard:View {
             Button("取消",role:.cancel) {}
             Button("重新启动") { model.perform(.restart,desktop:true) }
         } message: {Text("有线网络会短暂断开。请确认重要传输已结束。")}
-        .alert("卸载 Edimax 并回退到 ASIX？",isPresented:$confirmRemoval) {
+        .alert("安装 AX88179 驱动？",isPresented:$confirmInstall) {
+            Button("取消",role:.cancel) {}
+            Button("安装驱动…") {model.perform(.install,desktop:true)}
+        } message: {Text("仅适用于 USB ID 为 0b95:1790 的设备。驱动以管理员权限开机运行，通过虚拟接口收发网络数据。请先拔下网卡，并停用 ASIX 官方驱动。")}
+        .alert("卸载 Edimax 驱动？",isPresented:$confirmRemoval) {
             Button("取消",role:.cancel) {}
             Button("卸载并回退…",role:.destructive) {model.perform(.remove,desktop:true)}
-        } message: {Text("请连接 Wi-Fi，安全推出外接盘并拔下扩展坞。确认后将移除 Edimax 后台服务、虚拟网口和日志，再打开官方应用。需手动激活并重启，原有的 DHCP 问题可能再次出现。")}
+        } message: {Text("请连接 Wi-Fi，安全推出外接盘并拔下扩展坞。确认后将移除 Edimax 后台服务、虚拟网口和日志。如需恢复 ASIX，请手动激活并重启。")}
     }
     var sidebar:some View {
         VStack(alignment:.leading,spacing:5) {
@@ -308,6 +313,23 @@ struct Dashboard:View {
     }
     var driverPage:some View {
         VStack(alignment:.leading,spacing:17) {
+            if !s.installed && model.done {
+                Card {
+                    VStack(alignment:.leading,spacing:14) {
+                        heading("安装内置驱动 · AX88179","cable.connector")
+                        Text("1. 在系统信息中核对 USB ID 为 0b95:1790，并准备好 Wi-Fi。")
+                        Text("2. 安全推出外接磁盘，拔下扩展坞。若已启用官方 ASIX 驱动，请先停用并按提示重启。")
+                        Text("3. 点击安装并完成管理员授权，成功后再插回扩展坞。")
+                        HStack {
+                            Text("Edimax 0.1.3 · 实验性驱动").foregroundStyle(.secondary)
+                            Spacer()
+                            Button("安装驱动…") { confirmInstall = true }
+                                .controlSize(.large).buttonStyle(.borderedProminent)
+                                .disabled(model.busy != nil || monitor.testing)
+                        }
+                    }.fixedSize(horizontal:false,vertical:true)
+                }
+            } else {
             Card {
                 VStack(spacing:11) {
                     HStack {
@@ -318,17 +340,18 @@ struct Dashboard:View {
                         }.controlSize(.large).disabled(!s.trusted || model.busy != nil || monitor.testing)
                     }
                     Divider()
-                    field("驱动版本",s.trusted ? "0.1.3 · 本机构建" : "未验证",copy:false)
+                    field("驱动版本",s.trusted ? "Edimax 0.1.3" : "未验证",copy:false)
                     field("安装文件校验",s.trusted ? "已匹配" : "未通过",copy:false)
                     field("进程编号",s.running ? String(s.pid) : "—")
                     field("运行时长",uptime,copy:false)
                     field("服务状态",s.running ? "运行中" : s.state,copy:false)
                 }
             }
+            }
             Card {
                 VStack(alignment:.leading,spacing:13) {
                     heading("维护与恢复","wrench.and.screwdriver")
-                    Text("原有的 AX88179 配置已保留。回退将移除 Edimax 及其虚拟接口，恢复官方驱动需要重新激活并重启。")
+                    Text(s.installed && !s.trusted ? "已安装的驱动与当前应用不匹配。请使用原版本卸载旧驱动后再安装。" : "卸载将移除 Edimax 及其虚拟接口。恢复官方驱动需要重新激活并重启。")
                         .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     HStack {
                         Button("查看驱动说明") {NSWorkspace.shared.open(URL(fileURLWithPath:base+"/Driver.md"))}
@@ -370,7 +393,7 @@ struct Dashboard:View {
             }
             Spacer(minLength:0)
             HStack {
-                Text("EtherLink 1.1   ·   退出应用不影响有线驱动").font(.callout).foregroundStyle(.secondary)
+                Text("EtherLink \(appVersion)   ·   退出应用不影响有线驱动").font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Button("退出 EtherLink") { NSApp.terminate(nil) }
             }

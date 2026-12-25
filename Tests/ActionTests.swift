@@ -26,16 +26,20 @@ import Foundation
         mktemp() { echo fake; }
         cp() { :; }
         unlink() { :; }
-        stat() { echo '0:1'; }
+        stat() {
+            case "$2" in %u) echo 0;; %Lp) echo 755;; *) echo '0:1';; esac
+        }
         id() { echo '\(getuid())'; }
         """
         func simulated(_ action:Action, attached:Bool=false, wrongHash:Bool=false)->(Int32,String) {
             var body = action.command
-            let boundary = body.range(of:"verify \(driver)")!
+            let boundary = body.range(of:action == .install ? "dir=/Library/PrivilegedHelperTools" : "verify \(driver)")!
             body = String(body[boundary.lowerBound...])
             body = body.replacingOccurrences(of:driver + " --cleanup-interfaces",with:"cleanup --cleanup-interfaces")
               .replacingOccurrences(of:"file=\(logPath)",with:"file=/bin/sh")
               .replacingOccurrences(of:"/bin/bash \"$script\" remove",with:"mockRemove \"$script\" remove")
+              .replacingOccurrences(of:"/bin/bash \"$script\" install",with:"mockRemove \"$script\" install")
+              .replacingOccurrences(of:"dir=/Library/PrivilegedHelperTools",with:"dir=/Library")
               .replacingOccurrences(of:"chmod ",with:"mockLogged ")
             let script = "set -eu\n" + mocks + "\nloaded=\(action == .start ? 0 : 1)\nhardware='\(attached ? "AX88179@001 matched, active" : "")'\n" + (wrongHash ? "verify() { exit 42; }\n" : "") + body
             return run("/bin/sh",["-c",script])
@@ -47,6 +51,10 @@ import Foundation
         }
         let denied = simulated(.remove,attached:true)
         assert(denied.0 != 0 && denied.1.contains("拔下扩展坞"))
+        let install = simulated(.install)
+        assert(install.0 == 0 && install.1 == "remove install")
+        assert(simulated(.install,wrongHash:true).0 == 42)
+        assert(simulated(.install,attached:true).0 != 0)
         print("All simulated actions, mismatched build rejection and attached device guard passed")
     }
 }

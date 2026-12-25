@@ -8,13 +8,48 @@ EtherLink 是一款原生 macOS 有线网络管理应用，附带适用于 **ASI
 
 通过菜单栏和桌面窗口，可以查看网口状态、实时上下行速度、IP、网关、MAC 地址和物理协商速率，也可以诊断网络或管理驱动。应用界面目前为简体中文。
 
+**[下载最新版通用 DMG](https://github.com/SivanCola/EtherLink/releases/latest)** · [从 DMG 安装](#从-dmg-安装) · [从源码安装](#从源码安装)
+
 ## 安装前检查
 
 - **硬件**：仅支持单个 USB 厂商 ID 为 `0x0b95`、产品 ID 为 `0x1790` 的设备。在「系统信息 → USB」中核对这两个值。名称相近的 AX88179A、AX88179B 不一定适用。
-- **系统**：macOS 14 或更高版本，配合较新的 Xcode 或命令行工具。应用按本机架构编译，驱动为通用二进制。原始实机测试环境为 Apple 芯片和 macOS 27.3.1。Intel 机型、其他扩展坞、早期系统和睡眠唤醒仍需单独验证。
+- **系统**：macOS 14 或更高版本。同一个 DMG 内的应用、驱动和清理工具都包含 Apple 芯片（arm64）与 Intel（x86_64）版本。安装 DMG 无需 Xcode 或命令行开发工具。原始网卡实测环境为 Apple 芯片和 macOS 27.3.1，Intel 启动验证不代表所有扩展坞均已实测。
 - **权限**：安装驱动需要管理员权限。请准备可用的 Wi-Fi 等备用网络。驱动需要独占 USB 接口，并使用 `feth0` 和 `feth1` 两个虚拟接口。
 
-> **请先阅读**：应用在本机编译并使用临时签名。后台驱动以 root 身份开机启动，能通过 BPF 读写以太网数据帧。安装前请查看[驱动说明](docs/Driver.md)、[安装脚本](install.sh)和[系统服务脚本](Scripts/service.sh)。无需关闭 SIP 或 Gatekeeper。请保留厂商安装包，以便回退。
+> **请先阅读**：实验性驱动以 root 身份开机启动，能通过 BPF 读写以太网数据帧。安装前请查看[驱动说明](docs/Driver.md)和[系统服务脚本](Scripts/service.sh)。发布包采用临时签名，没有 Apple Developer ID 证书，未经 Apple 公证。请保留厂商安装包，以便回退。
+
+## 从 DMG 安装
+
+1. 打开 [GitHub Releases](https://github.com/SivanCola/EtherLink/releases/latest)，在 Assets 下下载 **.dmg** 和同名的 **.dmg.sha256**。不要选源码压缩包。建议先核对 SHA-256，下面的终端命令包含校验步骤。
+2. 临时连上 Wi-Fi，安全推出外接盘，拔下 USB 网卡或扩展坞。如果 ASIX 官方驱动已启用，请在 **ASIX_USB_Device_App** 中选择 **Deactivate** 并按提示重启。**升级用户**请先用旧应用卸载配套驱动，然后退出旧应用并移到废纸篓。不同构建的驱动校验值可能不同。
+3. 在访达中双击 DMG，将 **EtherLink.app** 拖到 **Applications（应用程序）**，推出镜像，从「应用程序」打开 EtherLink。请勿直接在磁盘映像内安装驱动。
+4. **首次打开提示无法验证开发者时**，先关闭该提示。仅在确认来源可信后，前往「系统设置 → 隐私与安全性」，向下滚动到「安全性」，找到 EtherLink 对应的「仍要打开」，按提示验证身份并确认「打开」。此选项通常在尝试启动后出现。若校验失败、系统报告恶意软件或文件已损坏，请停止安装。无需关闭 Gatekeeper 或 SIP。[Apple 官方说明](https://support.apple.com/zh-cn/102445)。
+5. 在「驱动管理」中点击「安装驱动」，确认并完成管理员授权。成功后插回扩展坞，在「网络概览」检查地址并运行「网络诊断」。请保留应用以便卸载。
+
+### 可选的终端安装命令
+
+以下命令假设 v1.2.0 的两个文件均在「下载」目录。其他版本请替换文件名中的版本号。整段复制执行即可校验下载、只读挂载、检查应用完整性并复制到个人「应用程序」目录，不会覆盖已有安装。无需编译，首次批准和驱动安装仍按上面第 4、5 步完成。
+
+```sh
+/bin/bash <<'INSTALL'
+set -euo pipefail
+cd "$HOME/Downloads"
+image="EtherLink-1.2.0-macOS-universal.dmg"
+shasum -a 256 -c "$image.sha256"
+hdiutil verify "$image"
+dir=$(mktemp -d)
+hdiutil attach -readonly -nobrowse -mountpoint "$dir" "$image"
+trap 'hdiutil detach "$dir" && rmdir "$dir"' EXIT
+codesign --verify --deep --strict --all-architectures "$dir/EtherLink.app"
+target="$HOME/Applications/EtherLink.app"
+[[ ! -e "$target" && ! -L "$target" && ! -e /Applications/EtherLink.app ]] || { echo 'EtherLink already exists'; exit 1; }
+mkdir -p "$HOME/Applications"
+ditto "$dir/EtherLink.app" "$target"
+open "$target"
+INSTALL
+```
+
+校验值能帮助发现下载损坏或文件变更，不能认证发布者身份。请确认仓库来源。公司管理的 Mac 如果不允许单独批准应用，请联系管理员。
 
 ## 从源码安装
 
@@ -57,7 +92,7 @@ ipconfig getoption feth0 router
 ## 卸载或恢复官方驱动
 
 1. 连接 Wi-Fi，安全推出外接盘，拔下扩展坞。
-2. 如果保留了 ASIX 官方应用，选择「驱动管理 → 卸载并回退到 ASIX」并确认。若没有官方应用，只想移除驱动，请在删除 EtherLink.app 前，从项目目录执行以下命令。
+2. 选择「驱动管理 → 卸载并回退到 ASIX」并确认。即使没有官方应用，也能卸载第三方驱动。若检测到签名有效的 ASIX 官方应用，可选择打开它并重新激活。对于安装到 `~/Applications` 的源码版本，也可在删除 EtherLink.app 前，从项目目录执行以下命令。
 
 ```sh
 bash install.sh --remove-driver

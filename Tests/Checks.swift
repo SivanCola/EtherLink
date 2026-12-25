@@ -9,6 +9,10 @@ import Foundation
         assert(!s.installed && !s.connected)
         assert(shellQuote("a'b") == "'a'\\''b'")
         let payload = "out/EtherLink.app/Contents/Resources/Driver/"
+        assert(validPayload(payload))
+        assert(!validPayload("out/missing"))
+        assert(canInstall(from:URL(fileURLWithPath:"/Applications/EtherLink.app")))
+        assert(!canInstall(from:URL(fileURLWithPath:"/Volumes/EtherLink/EtherLink.app")))
         assert(digest(payload + "edimax_driver") == binaryDigest)
         assert(digest(payload + "remove-service") == helperDigest)
         assert(digest(payload + "service.sh") == scriptDigest)
@@ -16,7 +20,11 @@ import Foundation
         s.address="169.254.1.2"; assert(!s.validIP)
         for action in Action.allCases {
             assert(run("/bin/sh",["-n","-c",action.command]).0==0)
-            assert(action.command.contains(binaryDigest) && action.command.contains(plistDigest))
+            if action == .install {
+                assert(action.command.contains(scriptDigest))
+            } else {
+                assert(action.command.contains(binaryDigest) && action.command.contains(plistDigest))
+            }
         }
         print("Snapshot, rate parser, service hashes and command syntax OK")
     }
